@@ -1,4 +1,9 @@
 #include "systemcalls.h"
+#include <unistd.h>
+#include <sys/wait.h>
+#include <sys/types.h>
+#include <fcntl.h>
+#include <stdlib.h>
 
 /**
  * @param cmd the command to execute with system()
@@ -16,8 +21,20 @@ bool do_system(const char *cmd)
  *   and return a boolean true if the system() call completed with success
  *   or false() if it returned a failure
 */
-
-    return true;
+    // If the command passed is NULL, return false immediately
+    if (cmd == NULL) {
+    	return false;
+    }
+    
+    // Call the standard system() library function
+    int result = system(cmd);
+    
+    // system() returns 0 if the shell command executed successfully
+    if (result == 0) {
+    	return true;
+    } else {
+    	return false;
+    }
 }
 
 /**
@@ -60,7 +77,38 @@ bool do_exec(int count, ...)
 */
 
     va_end(args);
-
+    // 1. Flush standard output to prevent duplicated print buffers in the child process
+    fflush(stdout);
+    
+    // 2. Fork the process to create a child
+    pid_t pid = fork();
+    
+    if (pid == -1) {
+    	// Fork failed
+    	perror("fork");
+    	return false;
+    }
+    else if (pid == 0) {
+    	// CHILD PROCESS: Replace the child process image with the new command
+    	execv(command[0], command);
+    	// If execv returns, it means an error occured
+    	perror("execv");
+    	exit(EXIT_FAILURE);
+    }
+    else {
+    	// PARENT PROCESS: Wait for the specific child process to finish
+    	int status;
+    	if (waitpid(pid, &status, 0) == -1) {
+    		perror("waitpid");
+    		return false;
+    	}
+    	// Verify if the child exited normally and returned a success code (0)
+    	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+    		return true;
+    	} else {
+    		return false;
+    	}
+    }
     return true;
 }
 
@@ -94,6 +142,56 @@ bool do_exec_redirect(const char *outputfile, int count, ...)
 */
 
     va_end(args);
+    // 1. Clear stdout buffer before splitting the process
+    fflush(stdout);
 
+    // 2. Fork the process
+    pid_t pid = fork();
+    
+    if (pid == -1) {
+        perror("fork");
+        return false;
+    } 
+    else if (pid == 0) {
+        // CHILD PROCESS
+        
+        // Open the target output file descriptor for writing
+        int fd = open(outputfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) {
+            perror("open");
+            exit(EXIT_FAILURE);
+        }
+
+        // Duplicate the file descriptor to standard output (1)
+        if (dup2(fd, 1) < 0) {
+            perror("dup2");
+            close(fd);
+            exit(EXIT_FAILURE);
+        }
+        close(fd); // Close the original descriptor copy safely
+
+        // Execute the command string array
+        execv(command[0], command);
+        
+        // If execv returns, execution failed
+        perror("execv");
+        exit(EXIT_FAILURE);
+    } 
+    else {
+        // PARENT PROCESS
+        int status;
+        if (waitpid(pid, &status, 0) == -1) {
+            perror("waitpid");
+            return false;
+        }
+
+        // Return true only if the program completed perfectly
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            return true;
+        } else {
+            return false;
+        }
+    }
+	
     return true;
 }
